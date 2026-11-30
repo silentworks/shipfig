@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
 import { repoRefSchema, repoSlug } from "@/lib/validation";
+import { demoUserConfig, getUserEmailById, isDemoEmail } from "./demo-user";
 
 /**
  * Per-user selected GitHub repositories (SIL-543).
@@ -52,6 +53,11 @@ export function combineAllowlists(
 /** Return the user's selected repository slugs (lowercase), or `[]` if unrestricted. */
 export async function getUserSelectedRepos(userId: string): Promise<string[]> {
   if (!process.env.DATABASE_URL) return [];
+  const demo = demoUserConfig();
+  if (demo) {
+    const email = await getUserEmailById(userId);
+    if (isDemoEmail(email, demo)) return demo.repos;
+  }
   const rows = await db()
     .select({ repoFullName: schema.userRepository.repoFullName })
     .from(schema.userRepository)

@@ -11,6 +11,8 @@ primary_region = "lhr"
   SHIPFIG_AGENT_PROVIDER = "openai"
   SHIPFIG_GATEWAY_SPRITE = "shipfig-gateway"
   SHIPFIG_ALLOWED_REPOS = ""
+  SHIPFIG_DEMO_USER_EMAIL = "demo@example.com"
+  SHIPFIG_DEMO_REPOS = "silentworks/shipfig-demo"
 
 # Jobs run inside the server process and the database is SQLite on this
 # volume: keep exactly one machine, always on (a stopped machine would
