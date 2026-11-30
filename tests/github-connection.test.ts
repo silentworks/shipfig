@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { listAllowedRepos } from "@/lib/github/connector";
+import { demoUserConfig, isDemoEmail } from "@/lib/github/demo-user";
 import {
   type GitHubRequestFn,
   GitHubNotConnectedError,
@@ -118,8 +119,48 @@ describe("user GitHub REST client (SIL-543)", () => {
     expect(forUserJob).toBe(userClient);
 
     await expect(
-      resolveJobGitHubRequest("user_9", { getAccount: async () => null, gatewayRequest, createClient }),
+      resolveJobGitHubRequest("user_9", { getAccount: async () => null, gatewayRequest, createClient, demoConfig: null }),
     ).rejects.toThrow(GitHubNotConnectedError);
+  });
+
+  it("allows only the configured demo user to fall back to the gateway when pinned to demo repos", async () => {
+    const gatewayRequest = vi.fn();
+    const createClient = vi.fn();
+
+    expect(demoUserConfig({ SHIPFIG_DEMO_USER_EMAIL: "demo@example.com" })).toBeNull();
+    expect(demoUserConfig({ SHIPFIG_DEMO_REPOS: "silentworks/shipfig-demo" })).toBeNull();
+    const demo = demoUserConfig({
+      SHIPFIG_DEMO_USER_EMAIL: "Demo@Example.com",
+      SHIPFIG_DEMO_REPOS: "SilentWorks/Shipfig-Demo",
+    });
+    expect(demo).toEqual({ email: "demo@example.com", repos: ["silentworks/shipfig-demo"] });
+    expect(isDemoEmail("DEMO@example.com", demo)).toBe(true);
+    expect(isDemoEmail("other@example.com", demo)).toBe(false);
+
+    // Demo user without linked GitHub uses the gateway.
+    const demoClient = await resolveGitHubRequest(
+      { kind: "user", userId: "demo_1", name: "Demo", email: "demo@example.com" },
+      { getAccount: async () => null, gatewayRequest, createClient, demoConfig: demo },
+    );
+    expect(demoClient).toBe(gatewayRequest);
+
+    // Non-demo unlinked user still fails with GitHubNotConnectedError.
+    await expect(
+      resolveGitHubRequest(
+        { kind: "user", userId: "user_2", name: "Ada", email: "ada@example.com" },
+        { getAccount: async () => null, gatewayRequest, createClient, demoConfig: demo },
+      ),
+    ).rejects.toThrow(GitHubNotConnectedError);
+
+    // Background job for the demo user also uses the gateway.
+    const demoJobClient = await resolveJobGitHubRequest("demo_1", {
+      getAccount: async () => null,
+      getUserEmail: async () => "demo@example.com",
+      gatewayRequest,
+      createClient,
+      demoConfig: demo,
+    });
+    expect(demoJobClient).toBe(gatewayRequest);
   });
 
   it("maps GitHubNotConnectedError to HTTP 412 github_not_connected", async () => {

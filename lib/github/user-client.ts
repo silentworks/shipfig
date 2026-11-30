@@ -9,6 +9,7 @@ import {
   assertAllowedGitHubRoute,
   githubGatewayRequest,
 } from "@/lib/sprites/gateway";
+import { type DemoUserConfig, demoUserConfig, getUserEmailById, isDemoEmail } from "./demo-user";
 
 /**
  * Per-user GitHub REST client & account lookup (SIL-543).
@@ -175,6 +176,7 @@ export async function resolveGitHubRequest(
     getAccount?: (userId: string) => Promise<LinkedGitHubAccount | null>;
     gatewayRequest?: GitHubRequestFn;
     createClient?: (token: string) => GitHubRequestFn;
+    demoConfig?: DemoUserConfig | null;
   } = {},
 ): Promise<GitHubRequestFn> {
   if (identity.kind === "operator") {
@@ -185,23 +187,30 @@ export async function resolveGitHubRequest(
   }
   const getAccount = deps.getAccount ?? getUserGitHubAccount;
   const linked = await getAccount(identity.userId);
-  if (!linked?.accessToken) {
-    throw new GitHubNotConnectedError();
+  if (linked?.accessToken) {
+    return (deps.createClient ?? createUserGitHubRequest)(linked.accessToken);
   }
-  return (deps.createClient ?? createUserGitHubRequest)(linked.accessToken);
+  const demo = deps.demoConfig !== undefined ? deps.demoConfig : demoUserConfig();
+  if (isDemoEmail(identity.email, demo)) {
+    return deps.gatewayRequest ?? githubGatewayRequest;
+  }
+  throw new GitHubNotConnectedError();
 }
 
 /**
  * Resolve the GitHub request transport for a background job.
  * Jobs created by a signed-in user use that user's linked GitHub token;
- * operator/legacy jobs without `createdByUserId` use the Sprites gateway.
+ * operator/legacy jobs without `createdByUserId` (and the configured demo
+ * user when pinned to `SHIPFIG_DEMO_REPOS`) use the Sprites gateway.
  */
 export async function resolveJobGitHubRequest(
   createdByUserId: string | null,
   deps: {
     getAccount?: (userId: string) => Promise<LinkedGitHubAccount | null>;
+    getUserEmail?: (userId: string) => Promise<string | null>;
     gatewayRequest?: GitHubRequestFn;
     createClient?: (token: string) => GitHubRequestFn;
+    demoConfig?: DemoUserConfig | null;
   } = {},
 ): Promise<GitHubRequestFn> {
   if (!createdByUserId) {
@@ -209,8 +218,15 @@ export async function resolveJobGitHubRequest(
   }
   const getAccount = deps.getAccount ?? getUserGitHubAccount;
   const linked = await getAccount(createdByUserId);
-  if (!linked?.accessToken) {
-    throw new GitHubNotConnectedError("The job owner's GitHub account is no longer connected. Reconnect GitHub and retry.");
+  if (linked?.accessToken) {
+    return (deps.createClient ?? createUserGitHubRequest)(linked.accessToken);
   }
-  return (deps.createClient ?? createUserGitHubRequest)(linked.accessToken);
+  const demo = deps.demoConfig !== undefined ? deps.demoConfig : demoUserConfig();
+  if (demo) {
+    const email = await (deps.getUserEmail ?? getUserEmailById)(createdByUserId);
+    if (isDemoEmail(email, demo)) {
+      return deps.gatewayRequest ?? githubGatewayRequest;
+    }
+  }
+  throw new GitHubNotConnectedError("The job owner's GitHub account is no longer connected. Reconnect GitHub and retry.");
 }
